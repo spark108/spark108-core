@@ -10,10 +10,12 @@ import java.io.IOException;
 import java.lang.reflect.Type;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -29,6 +31,8 @@ public final class ConfigurationSection {
     private static final Pattern PATH_PART = Pattern.compile("[a-zA-Z0-9_-]+");
     private static final Pattern WINDOWS_DEVICE_NAME = Pattern.compile("(?i)CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]");
     private static final Logger LOGGER = LogManager.getLogger(Spark108Core.MOD_ID);
+    private static final List<JsonPrimitive> BOOLEAN_CHOICES = Collections.unmodifiableList(
+            Arrays.asList(new JsonPrimitive(true), new JsonPrimitive(false)));
 
     private final String modId;
     private final String fileName;
@@ -97,7 +101,7 @@ public final class ConfigurationSection {
         return GSON.fromJson(jsonValue(key), type);
     }
 
-    /** Runs after a successful set or reload. Registering a section does not call listeners. */
+    /** Runs after a successful set, reset or reload. Registering a section does not call listeners. */
     public void addChangeListener(Consumer<ConfigurationSection> listener) {
         listeners.addIfAbsent(Objects.requireNonNull(listener, "listener"));
     }
@@ -115,6 +119,15 @@ public final class ConfigurationSection {
 
     String address() {
         return root + "." + modId + "." + fileName;
+    }
+
+    synchronized Collection<JsonPrimitive> valueChoices(String key) {
+        Field field = fields.get(key);
+        return field == null ? Collections.emptyList() : field.valueChoices();
+    }
+
+    synchronized String defaultValue(String key) {
+        return GSON.toJson(requireField(key).defaultValue);
     }
 
     synchronized void register(Path path) throws IOException {
@@ -140,16 +153,26 @@ public final class ConfigurationSection {
                 throw new IllegalArgumentException("Invalid JSON for " + key + ".", failure);
             }
             field.validate(key, value);
-
-            JsonObject updated = new JsonObject();
-            for (Map.Entry<String, JsonElement> entry : values.entrySet()) {
-                updated.add(entry.getKey(), entry.getValue());
-            }
-            updated.add(key, value);
-            ConfigurationJson.write(file, updated);
-            values = updated;
+            saveValue(key, value);
         }
         notifyListeners();
+    }
+
+    void reset(String key) throws IOException {
+        synchronized (this) {
+            saveValue(key, requireField(key).defaultValue);
+        }
+        notifyListeners();
+    }
+
+    private void saveValue(String key, JsonElement value) throws IOException {
+        JsonObject updated = new JsonObject();
+        for (Map.Entry<String, JsonElement> entry : values.entrySet()) {
+            updated.add(entry.getKey(), entry.getValue());
+        }
+        updated.add(key, value);
+        ConfigurationJson.write(file, updated);
+        values = updated;
     }
 
     private JsonObject load(Path path) throws IOException {
@@ -206,17 +229,35 @@ public final class ConfigurationSection {
     private static final class Field {
         private final JsonElement defaultValue;
         private final Class<?> javaType;
+        private final Set<JsonPrimitive> enumChoices;
 
         private Field(Object value) {
             defaultValue = value instanceof JsonElement
                     ? GSON.fromJson(GSON.toJson((JsonElement) value), JsonElement.class) : GSON.toJsonTree(value);
-            // Collection implementations from callers need not be constructible by Gson.
-            javaType = value == null || value instanceof JsonElement || value instanceof Collection
-                    || value instanceof Map ? null : value.getClass();
+            if (value instanceof Enum<?>) {
+                javaType = ((Enum<?>) value).getDeclaringClass();
+                Set<JsonPrimitive> names = new LinkedHashSet<>();
+                for (Object constant : javaType.getEnumConstants()) {
+                    names.add(GSON.toJsonTree(constant, javaType).getAsJsonPrimitive());
+                }
+                enumChoices = Collections.unmodifiableSet(names);
+            } else {
+                // Collection implementations from callers need not be constructible by Gson.
+                javaType = value == null || value instanceof JsonElement || value instanceof Collection
+                        || value instanceof Map ? null : value.getClass();
+                enumChoices = Collections.emptySet();
+            }
         }
 
         private boolean isString() {
             return defaultValue.isJsonPrimitive() && defaultValue.getAsJsonPrimitive().isString();
+        }
+
+        private Collection<JsonPrimitive> valueChoices() {
+            if (defaultValue.isJsonPrimitive() && defaultValue.getAsJsonPrimitive().isBoolean()) {
+                return BOOLEAN_CHOICES;
+            }
+            return enumChoices;
         }
 
         private void validate(String key, JsonElement value) {

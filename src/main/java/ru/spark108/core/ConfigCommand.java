@@ -1,5 +1,6 @@
 package ru.spark108.core;
 
+import com.google.gson.JsonPrimitive;
 import net.minecraft.command.CommandBase;
 import net.minecraft.command.CommandException;
 import net.minecraft.command.ICommandSender;
@@ -14,7 +15,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import static net.minecraft.util.EnumChatFormatting.AQUA;
 import static net.minecraft.util.EnumChatFormatting.DARK_AQUA;
@@ -22,15 +25,20 @@ import static net.minecraft.util.EnumChatFormatting.GRAY;
 import static net.minecraft.util.EnumChatFormatting.GREEN;
 import static net.minecraft.util.EnumChatFormatting.RED;
 import static net.minecraft.util.EnumChatFormatting.WHITE;
+import static net.minecraft.util.EnumChatFormatting.YELLOW;
 
 final class ConfigCommand extends CommandBase {
     private static final String FIELD_ADDRESS = "<root>.<mod_id>.<file>.<key>";
     private static final String GET_USAGE = "/cmgr get " + FIELD_ADDRESS;
     private static final String SET_USAGE = "/cmgr set " + FIELD_ADDRESS + " <value>";
+    private static final String RESET_USAGE = "/cmgr reset " + FIELD_ADDRESS;
     private static final String LIST_USAGE = "/cmgr list [<root>[.<mod_id>[.<file>]]]";
     private static final String RELOAD_USAGE = "/cmgr reload";
-    private static final List<String> SUBCOMMANDS = Arrays.asList("get", "set", "list", "reload");
+    private static final List<String> SUBCOMMANDS = Arrays.asList("get", "set", "reset", "list", "reload");
+    private static final List<String> USAGES = Arrays.asList(GET_USAGE, SET_USAGE, RESET_USAGE, LIST_USAGE, RELOAD_USAGE);
     private static final String[] LIST_LABELS = {"Roots", "Mods", "Files", "Keys"};
+
+    private final Map<ICommandSender, String> pendingResets = new WeakHashMap<>();
 
     @Override
     public String getCommandName() {
@@ -39,7 +47,7 @@ final class ConfigCommand extends CommandBase {
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return String.join(" | ", GET_USAGE, SET_USAGE, LIST_USAGE, RELOAD_USAGE);
+        return String.join(" | ", USAGES);
     }
 
     @Override
@@ -55,12 +63,16 @@ final class ConfigCommand extends CommandBase {
         if (args.length == 1) {
             return matchingCompletions(args[0], "", SUBCOMMANDS);
         }
+        if (args.length == 3 && args[0].equals("set")) {
+            return completeValue(args[1], args[2]);
+        }
         if (args.length != 2) {
             return Collections.emptyList();
         }
         switch (args[0]) {
             case "get":
             case "set":
+            case "reset":
                 return completeAddress(args[1], true);
             case "list":
                 return completeAddress(args[1], false);
@@ -102,11 +114,45 @@ final class ConfigCommand extends CommandBase {
         return matches;
     }
 
+    private List<String> completeValue(String address, String partial) {
+        String[] parts = address.split("\\.", 4);
+        if (parts.length != 4 || parts[3].isEmpty()) {
+            return Collections.emptyList();
+        }
+        try {
+            ConfigurationSection config = ConfigManager.get(parts[1], parts[2], parts[0]);
+            if (config == null) {
+                return Collections.emptyList();
+            }
+            List<String> matches = new ArrayList<>();
+            for (JsonPrimitive choice : config.valueChoices(parts[3])) {
+                String name = choice.getAsString();
+                String token = choice.isString() ? enumToken(name, partial.startsWith("\"")) : name;
+                if (doesStringStartWith(partial, name) || doesStringStartWith(partial, token)) {
+                    matches.add(token);
+                }
+            }
+            return matches;
+        } catch (IllegalArgumentException invalidAddress) {
+            return Collections.emptyList();
+        }
+    }
+
+    private String enumToken(String name, boolean quoted) {
+        if (!quoted && !name.isEmpty() && !name.startsWith("\"") && name.indexOf('\u00a7') < 0
+                && name.codePoints().noneMatch(character -> Character.isWhitespace(character) || Character.isISOControl(character))) {
+            return name;
+        }
+        // Keep the entire value in one chat word and escape Minecraft's formatting marker.
+        return ConfigurationJson.GSON.toJson(name).replace(" ", "\\u0020")
+                .replace("\u00a7", "\\u00a7").replace("\u007f", "\\u007f");
+    }
+
     @Override
     public void processCommand(ICommandSender sender, String[] args) {
         if (args.length == 0) {
             send(sender, colored("Commands", AQUA));
-            for (String usage : Arrays.asList(GET_USAGE, SET_USAGE, LIST_USAGE, RELOAD_USAGE)) {
+            for (String usage : USAGES) {
                 sender.addChatMessage(colored("  " + usage, WHITE));
             }
             return;
@@ -115,6 +161,7 @@ final class ConfigCommand extends CommandBase {
             switch (args[0]) {
                 case "get":
                 case "set":
+                case "reset":
                     fieldCommand(sender, args);
                     break;
                 case "list":
@@ -136,7 +183,8 @@ final class ConfigCommand extends CommandBase {
 
     private void fieldCommand(ICommandSender sender, String[] args) {
         boolean set = args[0].equals("set");
-        String usage = set ? SET_USAGE : GET_USAGE;
+        boolean reset = args[0].equals("reset");
+        String usage = "/cmgr " + args[0] + " " + FIELD_ADDRESS + (set ? " <value>" : "");
         if (set ? args.length < 3 : args.length != 2) {
             throw new WrongUsageException(usage);
         }
@@ -147,21 +195,39 @@ final class ConfigCommand extends CommandBase {
         }
         ConfigurationSection section = section(parts);
         String key = parts[3];
-        if (set) {
-            String value = String.join(" ", Arrays.copyOfRange(args, 2, args.length));
-            try {
-                section.set(key, value);
-            } catch (IOException failure) {
-                throw commandError("Could not save " + address + ". " + failure.getMessage());
+        try {
+            if (set) {
+                section.set(key, String.join(" ", Arrays.copyOfRange(args, 2, args.length)));
+            } else if (reset) {
+                if (!confirmReset(sender, section, key)) {
+                    return;
+                }
+                section.reset(key);
             }
+        } catch (IOException failure) {
+            throw commandError("Could not save " + address + ". " + failure.getMessage());
         }
         IChatComponent name = colored(address, AQUA);
         IChatComponent value = colored(" = ", GRAY).appendSibling(colored(section.get(key).toString(), WHITE));
-        if (set) {
-            send(sender, colored("Saved ", GREEN), name, value);
+        if (set || reset) {
+            send(sender, colored(set ? "Saved " : "Reset ", GREEN), name, value);
         } else {
             send(sender, name, value);
         }
+    }
+
+    private boolean confirmReset(ICommandSender sender, ConfigurationSection section, String key) {
+        String defaultValue = section.defaultValue(key);
+        String address = section.address() + "." + key;
+        synchronized (pendingResets) {
+            if (address.equals(pendingResets.put(sender, address))) {
+                pendingResets.remove(sender);
+                return true;
+            }
+        }
+        send(sender, colored("Reset ", YELLOW), colored(address, AQUA), colored(" to ", GRAY),
+                colored(defaultValue, WHITE), colored("? Repeat /cmgr reset " + address + " to confirm.", YELLOW));
+        return false;
     }
 
     private void list(ICommandSender sender, String[] args) {
