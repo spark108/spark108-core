@@ -10,7 +10,10 @@ import net.minecraft.util.EnumChatFormatting;
 import net.minecraft.util.IChatComponent;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 
 import static net.minecraft.util.EnumChatFormatting.AQUA;
@@ -26,6 +29,7 @@ final class ConfigCommand extends CommandBase {
     private static final String SET_USAGE = "/cmgr set " + FIELD_ADDRESS + " <value>";
     private static final String LIST_USAGE = "/cmgr list [<root>[.<mod_id>[.<file>]]]";
     private static final String RELOAD_USAGE = "/cmgr reload";
+    private static final List<String> SUBCOMMANDS = Arrays.asList("get", "set", "list", "reload");
     private static final String[] LIST_LABELS = {"Roots", "Mods", "Files", "Keys"};
 
     @Override
@@ -41,6 +45,61 @@ final class ConfigCommand extends CommandBase {
     @Override
     public int getRequiredPermissionLevel() {
         return 2;
+    }
+
+    @Override
+    public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
+        if (!canCommandSenderUseCommand(sender)) {
+            return Collections.emptyList();
+        }
+        if (args.length == 1) {
+            return matchingCompletions(args[0], "", SUBCOMMANDS);
+        }
+        if (args.length != 2) {
+            return Collections.emptyList();
+        }
+        switch (args[0]) {
+            case "get":
+            case "set":
+                return completeAddress(args[1], true);
+            case "list":
+                return completeAddress(args[1], false);
+            default:
+                return Collections.emptyList();
+        }
+    }
+
+    private List<String> completeAddress(String input, boolean includeKeys) {
+        String[] parts = input.split("\\.", 4);
+        int level = parts.length - 1;
+        try {
+            Set<String> candidates;
+            if (level == 3) {
+                if (!includeKeys) {
+                    return Collections.emptyList();
+                }
+                ConfigurationSection config = ConfigManager.get(parts[1], parts[2], parts[0]);
+                candidates = config == null ? Collections.emptySet() : config.getKeys();
+            } else {
+                candidates = ConfigManager.list(Arrays.copyOf(parts, level));
+            }
+            String partial = parts[level];
+            // The chat replaces the entire address argument, so keep its completed levels.
+            String prefix = input.substring(0, input.length() - partial.length());
+            return matchingCompletions(partial, prefix, candidates);
+        } catch (IllegalArgumentException invalidAddress) {
+            return Collections.emptyList();
+        }
+    }
+
+    private List<String> matchingCompletions(String partial, String prefix, Iterable<String> candidates) {
+        List<String> matches = new ArrayList<>();
+        for (String candidate : candidates) {
+            if (doesStringStartWith(partial, candidate)) {
+                matches.add(prefix + candidate);
+            }
+        }
+        return matches;
     }
 
     @Override
