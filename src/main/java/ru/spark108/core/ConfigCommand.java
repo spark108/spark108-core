@@ -5,13 +5,28 @@ import net.minecraft.command.CommandException;
 import net.minecraft.command.ICommandSender;
 import net.minecraft.command.WrongUsageException;
 import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.ChatStyle;
+import net.minecraft.util.EnumChatFormatting;
+import net.minecraft.util.IChatComponent;
 
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Set;
 
+import static net.minecraft.util.EnumChatFormatting.AQUA;
+import static net.minecraft.util.EnumChatFormatting.DARK_AQUA;
+import static net.minecraft.util.EnumChatFormatting.GRAY;
+import static net.minecraft.util.EnumChatFormatting.GREEN;
+import static net.minecraft.util.EnumChatFormatting.RED;
+import static net.minecraft.util.EnumChatFormatting.WHITE;
+
 final class ConfigCommand extends CommandBase {
     private static final String FIELD_ADDRESS = "<root>.<mod_id>.<file>.<key>";
+    private static final String GET_USAGE = "/cmgr get " + FIELD_ADDRESS;
+    private static final String SET_USAGE = "/cmgr set " + FIELD_ADDRESS + " <value>";
+    private static final String LIST_USAGE = "/cmgr list [<root>[.<mod_id>[.<file>]]]";
+    private static final String RELOAD_USAGE = "/cmgr reload";
+    private static final String[] LIST_LABELS = {"Roots", "Mods", "Files", "Keys"};
 
     @Override
     public String getCommandName() {
@@ -20,8 +35,7 @@ final class ConfigCommand extends CommandBase {
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/cmgr get " + FIELD_ADDRESS + " | set " + FIELD_ADDRESS + " <value>"
-                + " | list [<root>[.<mod_id>[.<file>]]] | reload";
+        return String.join(" | ", GET_USAGE, SET_USAGE, LIST_USAGE, RELOAD_USAGE);
     }
 
     @Override
@@ -32,7 +46,11 @@ final class ConfigCommand extends CommandBase {
     @Override
     public void processCommand(ICommandSender sender, String[] args) {
         if (args.length == 0) {
-            throw new WrongUsageException(getCommandUsage(sender));
+            send(sender, colored("Commands", AQUA));
+            for (String usage : Arrays.asList(GET_USAGE, SET_USAGE, LIST_USAGE, RELOAD_USAGE)) {
+                sender.addChatMessage(colored("  " + usage, WHITE));
+            }
+            return;
         }
         try {
             switch (args[0]) {
@@ -45,7 +63,7 @@ final class ConfigCommand extends CommandBase {
                     break;
                 case "reload":
                     if (args.length != 1) {
-                        throw new WrongUsageException("/cmgr reload");
+                        throw new WrongUsageException(RELOAD_USAGE);
                     }
                     reload(sender);
                     break;
@@ -53,13 +71,13 @@ final class ConfigCommand extends CommandBase {
                     throw new WrongUsageException(getCommandUsage(sender));
             }
         } catch (IllegalArgumentException failure) {
-            throw new CommandException("%s", failure.getMessage());
+            throw commandError(failure.getMessage());
         }
     }
 
     private void fieldCommand(ICommandSender sender, String[] args) {
         boolean set = args[0].equals("set");
-        String usage = "/cmgr " + args[0] + " " + FIELD_ADDRESS + (set ? " <value>" : "");
+        String usage = set ? SET_USAGE : GET_USAGE;
         if (set ? args.length < 3 : args.length != 2) {
             throw new WrongUsageException(usage);
         }
@@ -75,19 +93,25 @@ final class ConfigCommand extends CommandBase {
             try {
                 section.set(key, value);
             } catch (IOException failure) {
-                throw new CommandException("%s", "Could not save " + address + ". " + failure.getMessage());
+                throw commandError("Could not save " + address + ". " + failure.getMessage());
             }
         }
-        message(sender, address + " = " + section.get(key));
+        IChatComponent name = colored(address, AQUA);
+        IChatComponent value = colored(" = ", GRAY).appendSibling(colored(section.get(key).toString(), WHITE));
+        if (set) {
+            send(sender, colored("Saved ", GREEN), name, value);
+        } else {
+            send(sender, name, value);
+        }
     }
 
     private void list(ICommandSender sender, String[] args) {
         if (args.length > 2) {
-            throw new WrongUsageException("/cmgr list [<root>[.<mod_id>[.<file>]]]");
+            throw new WrongUsageException(LIST_USAGE);
         }
         String[] address = args.length == 1 ? new String[0] : args[1].split("\\.", -1);
         if (address.length > 3) {
-            throw new WrongUsageException("/cmgr list [<root>[.<mod_id>[.<file>]]]");
+            throw new WrongUsageException(LIST_USAGE);
         }
         Set<String> entries;
         if (address.length == 3) {
@@ -95,18 +119,21 @@ final class ConfigCommand extends CommandBase {
         } else {
             entries = ConfigManager.list(address);
             if (address.length > 0 && entries.isEmpty()) {
-                throw new CommandException("%s", "Unknown configuration path: " + args[1]);
+                throw commandError("Unknown configuration path: " + args[1]);
             }
         }
-        String[] labels = {"Roots", "Mods", "Files", "Keys"};
-        message(sender, labels[address.length] + ": " + (entries.isEmpty() ? "(none)" : String.join(", ", entries)));
+        String scope = address.length == 0 ? "" : " in " + args[1];
+        send(sender, colored(LIST_LABELS[address.length], AQUA),
+                colored(" (" + entries.size() + ")" + scope, GRAY));
+        for (String entry : entries) {
+            sender.addChatMessage(colored("  - ", GRAY).appendSibling(colored(entry, WHITE)));
+        }
     }
 
     private ConfigurationSection section(String[] address) {
         ConfigurationSection section = ConfigManager.get(address[1], address[2], address[0]);
         if (section == null) {
-            throw new CommandException("%s",
-                    "Unknown configuration: " + address[0] + "." + address[1] + "." + address[2]);
+            throw commandError("Unknown configuration: " + address[0] + "." + address[1] + "." + address[2]);
         }
         return section;
     }
@@ -120,13 +147,32 @@ final class ConfigCommand extends CommandBase {
                 reloaded++;
             } catch (IOException failure) {
                 failed++;
-                message(sender, "Could not reload " + section.address() + ". " + failure.getMessage());
+                send(sender, colored("Could not reload ", RED), colored(section.address(), AQUA),
+                        colored(". " + failure.getMessage(), GRAY));
             }
         }
-        message(sender, "Reloaded " + reloaded + " configuration(s). Failed: " + failed + ".");
+        send(sender, colored("Reloaded " + reloaded, GREEN), colored(" | ", GRAY),
+                colored("Failed " + failed, failed == 0 ? GRAY : RED));
     }
 
-    private void message(ICommandSender sender, String text) {
-        sender.addChatMessage(new ChatComponentText(text));
+    private void send(ICommandSender sender, IChatComponent... parts) {
+        IChatComponent line = colored("[cmgr] ", DARK_AQUA);
+        for (IChatComponent part : parts) {
+            line.appendSibling(part);
+        }
+        sender.addChatMessage(line);
+    }
+
+    private IChatComponent colored(String text, EnumChatFormatting color) {
+        return new ChatComponentText(literalText(text)).setChatStyle(new ChatStyle().setColor(color));
+    }
+
+    private CommandException commandError(String message) {
+        return new CommandException("%s", literalText(message));
+    }
+
+    private String literalText(String text) {
+        // The Minecraft chat renderer interprets a raw section sign even in a text component.
+        return String.valueOf(text).replace("\u00a7", "\\u00a7");
     }
 }

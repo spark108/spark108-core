@@ -7,23 +7,49 @@
 
 ## Регистрация конфигурации
 
-Добавьте Spark108-Core в зависимости своего мода и укажите `dependencies = "required-after:spark108core"` в его аннотации `@Mod`. Регистрировать секции можно в `preInit` и на последующих этапах загрузки.
+Положите `Spark108-Core-1.0-dev.jar` в папку `libs` своего проекта и добавьте зависимость в его `build.gradle`.
+
+```groovy
+dependencies {
+    implementation files('libs/Spark108-Core-1.0-dev.jar')
+}
+```
+
+Для старого шаблона ForgeGradle с Gradle 2.x используйте `compile files('libs/Spark108-Core-1.0-dev.jar')`. При установке готового мода положите обычный `Spark108-Core-1.0.jar` рядом с ним в папку `mods`.
+
+Зависимость в `@Mod` задаёт порядок загрузки. В `preInit` сначала зарегистрируйте обработчик, затем секцию и примените загруженные значения.
 
 ```java
+package example.welcome;
+
+import cpw.mods.fml.common.Mod;
+import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 import ru.spark108.core.ConfigManager;
 import ru.spark108.core.ConfigurationSection;
 
-// В обработчике preInit вашего мода
-ConfigurationSection section = new ConfigurationSection("my_mod")
-        .add("greeting", "Привет")
-        .add("limit", 10)
-        .add("allowedIds", new int[] {1, 2, 3});
+@Mod(modid = WelcomeMod.MOD_ID, name = "Welcome Mod", version = "1.0",
+        dependencies = "required-after:spark108core")
+public final class WelcomeMod {
+    public static final String MOD_ID = "welcome";
 
-section.addChangeListener(updated -> applyConfig(updated));
-ConfigManager.register(section);
-applyConfig(section); // Применяем значения после первого чтения с диска.
+    private String greeting;
+    private int limit;
 
-int limit = ConfigManager.get("my_mod").get("limit", Integer.class);
+    @Mod.EventHandler
+    public void preInit(FMLPreInitializationEvent event) {
+        ConfigurationSection config = new ConfigurationSection(MOD_ID)
+                .add("greeting", "Привет")
+                .add("limit", 10);
+        config.addChangeListener(this::applyConfig);
+        ConfigManager.register(config);
+        applyConfig(config);
+    }
+
+    private void applyConfig(ConfigurationSection config) {
+        greeting = config.get("greeting", String.class);
+        limit = config.get("limit", Integer.class);
+    }
+}
 ```
 
 `new ConfigurationSection(modId, fileName, root)` задаёт путь `config/<root>/<mod_id>/<file>.json`. Если опустить `fileName` и `root`, используются `config` и `spark108` соответственно. У `ConfigManager.get` те же параметры и значения по умолчанию. Имена компонентов пути могут содержать латинские буквы, цифры, дефисы и подчёркивания. Ключи могут содержать точки, но должны быть без пробелов.
@@ -48,10 +74,11 @@ int limit = ConfigManager.get("my_mod").get("limit", Integer.class);
 Строки можно вводить обычным текстом, в том числе с пробелами, или как JSON-строки в кавычках. Для остальных типов используется JSON.
 
 ```text
-/cmgr set spark108.my_mod.config.greeting Добро пожаловать
-/cmgr set spark108.my_mod.config.allowedIds [1, 3, 5]
-/cmgr get spark108.my_mod.config.limit
-/cmgr list spark108.my_mod
+/cmgr set spark108.welcome.config.greeting &aДобро пожаловать
+/cmgr get spark108.welcome.config.greeting
+/cmgr list spark108.welcome.config
 ```
+
+В чате цветом выделяются адреса, заголовки и статусы. `list` показывает количество найденных записей и выводит каждую на своей строке. Значение `&aДобро пожаловать` сохраняется и выводится буквально. Если в значении есть символ `§`, команда показывает его как `\u00a7`, а файл и API сохраняют исходное значение.
 
 Если при `reload` файл содержит ошибку или не читается, менеджер сообщает адрес секции и сохраняет её последние рабочие значения. Остальные секции продолжают загружаться.
