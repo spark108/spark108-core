@@ -1,6 +1,9 @@
 # Spark108-Core
 
-Библиотека JSON-конфигураций для модов Minecraft Forge 1.7.10. Для сборки нужен JDK 8. Запустите `./gradlew build` или `.\gradlew.bat build` в Windows. Готовый мод появится в `build/libs`.
+Библиотека JSON-конфигураций для модов Minecraft Forge 1.7.10. Для сборки нужен JDK 8. Запустите `./gradlew build` или `.\gradlew.bat build` в Windows. В `build/libs` появятся два файла.
+
+- `Spark108-Core-1.0.jar` положите в папку `mods` клиента или сервера Forge.
+- `Spark108-Core-1.0-dev.jar` подключите как зависимость в среде разработки ForgeGradle с MCP-именами.
 
 ## Регистрация конфигурации
 

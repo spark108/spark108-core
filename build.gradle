@@ -28,3 +28,12 @@ minecraft {
 	runDir = "run"
 	replace '@VERSION@', project.version
 }
+
+def devJar = tasks.register('devJar', Jar) {
+	archiveClassifier.set('dev')
+	from sourceSets.main.output
+}
+
+tasks.named('assemble') {
+	dependsOn devJar
+}
