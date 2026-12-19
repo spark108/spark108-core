@@ -15,18 +15,29 @@ buildscript {
 
 apply plugin: 'forge'
 
+repositories {
+	maven {
+		url 'https://api.modrinth.com/maven'
+		content { includeGroup 'maven.modrinth' }
+	}
+}
+
+dependencies {
+	compileOnly 'maven.modrinth:worldedit:CW7JWsgU'
+}
+
 [compileJava, compileTestJava]*.options*.encoding = 'UTF-8'
 
 sourceCompatibility = '1.8'
 targetCompatibility = '1.8'
 
-version = "1.0"
+version = "1.2"
 archivesBaseName = "Spark108-Core"
 
 minecraft {
 	version = "1.7.10-10.13.4.1614-1.7.10"
 	runDir = "run"
-	replace '@VERSION@', project.version
+	replace '@VERSION@', project.version.toString()
 }
 
 def devJar = tasks.register('devJar', Jar) {
