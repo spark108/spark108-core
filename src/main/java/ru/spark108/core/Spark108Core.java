@@ -38,6 +38,7 @@ public final class Spark108Core {
         settings.addChangeListener(Spark108Core::applySettings);
         ConfigManager.register(settings);
         applySettings(settings);
+        ConfigPacket.register();
 
         SimpleNetworkWrapper network = NetworkRegistry.INSTANCE.newSimpleChannel(SelectionManager.CHANNEL);
         network.registerMessage(SelectionPreview.Handler.class, SelectionPreview.class, 0, Side.CLIENT);

@@ -8,4 +8,7 @@ public class CommonProxy {
 
     public void setSelectionPreview(SelectionPreview preview) {
     }
+
+    public void receiveConfig(ConfigEditor.Response response) {
+    }
 }

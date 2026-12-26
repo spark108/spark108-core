@@ -5,6 +5,7 @@ import net.minecraft.command.CommandBase;
 import net.minecraft.command.CommandException;
 import net.minecraft.command.ICommandSender;
 import net.minecraft.command.WrongUsageException;
+import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.ChatStyle;
 import net.minecraft.util.EnumChatFormatting;
@@ -28,14 +29,16 @@ import static net.minecraft.util.EnumChatFormatting.WHITE;
 import static net.minecraft.util.EnumChatFormatting.YELLOW;
 
 final class ConfigCommand extends CommandBase {
+    static final int LEVEL = 2;
+    private static final String GUI_USAGE = "/cmgr gui";
     private static final String FIELD_ADDRESS = "<root>.<mod_id>.<file>.<key>";
     private static final String GET_USAGE = "/cmgr get " + FIELD_ADDRESS;
     private static final String SET_USAGE = "/cmgr set " + FIELD_ADDRESS + " <value>";
     private static final String RESET_USAGE = "/cmgr reset " + FIELD_ADDRESS;
     private static final String LIST_USAGE = "/cmgr list [<root>[.<mod_id>[.<file>]]]";
     private static final String RELOAD_USAGE = "/cmgr reload";
-    private static final List<String> SUBCOMMANDS = Arrays.asList("get", "set", "reset", "list", "reload");
-    private static final List<String> USAGES = Arrays.asList(GET_USAGE, SET_USAGE, RESET_USAGE, LIST_USAGE, RELOAD_USAGE);
+    private static final List<String> SUBCOMMANDS = Arrays.asList("gui", "get", "set", "reset", "list", "reload");
+    private static final List<String> USAGES = Arrays.asList(GUI_USAGE, GET_USAGE, SET_USAGE, RESET_USAGE, LIST_USAGE, RELOAD_USAGE);
     private static final String[] LIST_LABELS = {"Roots", "Mods", "Files", "Keys"};
 
     private final Map<ICommandSender, String> pendingResets = new WeakHashMap<>();
@@ -52,7 +55,7 @@ final class ConfigCommand extends CommandBase {
 
     @Override
     public int getRequiredPermissionLevel() {
-        return 2;
+        return LEVEL;
     }
 
     @Override
@@ -159,6 +162,17 @@ final class ConfigCommand extends CommandBase {
         }
         try {
             switch (args[0]) {
+                case "gui":
+                    if (args.length != 1) {
+                        throw new WrongUsageException(GUI_USAGE);
+                    }
+                    if (!(sender instanceof EntityPlayerMP)) {
+                        throw commandError("Редактор может открыть только игрок.");
+                    }
+                    if (!ConfigPacket.open((EntityPlayerMP) sender)) {
+                        throw commandError("Для редактора нужен Spark108-Core с поддержкой GUI на клиенте.");
+                    }
+                    break;
                 case "get":
                 case "set":
                 case "reset":
