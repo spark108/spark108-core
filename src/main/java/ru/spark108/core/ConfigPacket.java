@@ -40,8 +40,13 @@ public record ConfigPacket(String text) implements CustomPacketPayload {
 
     private static String modName(String id) {
         ModList mods = ModList.get();
-        return mods.getModContainerById(mods.isLoaded(id) ? id : "spark108" + id)
-                .map(mod -> mod.getModInfo().getDisplayName()).orElse(id);
+        for (String candidate : new String[]{id, "spark108" + id, "spark108_" + id}) {
+            var container = mods.getModContainerById(candidate);
+            if (container.isPresent()) {
+                return container.get().getModInfo().getDisplayName();
+            }
+        }
+        return id;
     }
 
     public static void send(String text) {
