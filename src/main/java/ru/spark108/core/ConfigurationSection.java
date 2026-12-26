@@ -39,6 +39,7 @@ public final class ConfigurationSection {
     private final CopyOnWriteArrayList<Consumer<ConfigurationSection>> listeners = new CopyOnWriteArrayList<>();
     private Path file;
     private JsonObject values;
+    private long revision;
 
     public ConfigurationSection(String modId) {
         this(modId, DEFAULT_FILE_NAME);
@@ -136,8 +137,59 @@ public final class ConfigurationSection {
     void reload() throws IOException {
         synchronized (this) {
             values = load(file);
+            revision++;
         }
         notifyListeners();
+    }
+
+    synchronized long revision() {
+        return revision;
+    }
+
+    synchronized String document() {
+        return ConfigurationJson.PRETTY_GSON.toJson(values);
+    }
+
+    /** A null key edits the document. Never partially apply a multi-field edit. */
+    void edit(long expectedRevision, String key, JsonElement value) throws IOException {
+        synchronized (this) {
+            if (revision != expectedRevision) {
+                throw new IllegalArgumentException("Настройки изменились. Откройте файл заново.");
+            }
+            if (key != null) {
+                validateEdit(key, value);
+                saveValue(key, value);
+            } else {
+                if (!value.isJsonObject()) {
+                    throw new IllegalArgumentException("Нужен JSON-объект.");
+                }
+                JsonObject updated = value.getAsJsonObject();
+                for (Map.Entry<String, JsonElement> entry : values.entrySet()) {
+                    String name = entry.getKey();
+                    if (!updated.has(name)) {
+                        throw new IllegalArgumentException("Отсутствует поле " + name);
+                    }
+                    if (fields.containsKey(name)) {
+                        validateEdit(name, updated.get(name));
+                    } else if (!GSON.toJson(entry.getValue()).equals(GSON.toJson(updated.get(name)))) {
+                        throw new IllegalArgumentException("Поле не зарегистрировано: " + name);
+                    }
+                }
+                if (values.entrySet().size() != updated.entrySet().size()) {
+                    throw new IllegalArgumentException("Добавлять поля нельзя.");
+                }
+                save(updated);
+            }
+        }
+        notifyListeners();
+    }
+
+    private void validateEdit(String key, JsonElement value) {
+        try {
+            requireField(key).validate(key, value);
+        } catch (IllegalArgumentException failure) {
+            throw new IllegalArgumentException("Проверьте значение и тип поля «" + key + "».", failure);
+        }
     }
 
     void set(String key, String input) throws IOException {
@@ -166,8 +218,13 @@ public final class ConfigurationSection {
     private void saveValue(String key, JsonElement value) throws IOException {
         JsonObject updated = values.deepCopy();
         updated.add(key, value);
+        save(updated);
+    }
+
+    private void save(JsonObject updated) throws IOException {
         ConfigurationJson.write(file, updated);
         values = updated;
+        revision++;
     }
 
     private JsonObject load(Path path) throws IOException {

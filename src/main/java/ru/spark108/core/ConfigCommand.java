@@ -42,7 +42,7 @@ final class ConfigCommand {
     private static final String RESET_USAGE = "/cmgr reset " + FIELD_ADDRESS;
     private static final String LIST_USAGE = "/cmgr list [<root>[.<mod_id>[.<file>]]]";
     private static final String RELOAD_USAGE = "/cmgr reload";
-    private static final List<String> USAGES = List.of(GET_USAGE, SET_USAGE, RESET_USAGE, LIST_USAGE, RELOAD_USAGE);
+    private static final List<String> USAGES = List.of("/cmgr gui", GET_USAGE, SET_USAGE, RESET_USAGE, LIST_USAGE, RELOAD_USAGE);
     private static final String[] LIST_LABELS = {"Roots", "Mods", "Files", "Keys"};
 
     // A dispatcher belongs to one server session. Its source stacks are recreated for every command.
@@ -53,6 +53,12 @@ final class ConfigCommand {
         dispatcher.register(literal("cmgr")
                 .requires(source -> source.hasPermission(Commands.LEVEL_GAMEMASTERS))
                 .executes(context -> help(context.getSource()))
+                .then(literal("gui").executes(context -> {
+                    if (!ConfigPacket.open(context.getSource().getPlayerOrException())) {
+                        throw commandError("Для редактора нужен Spark108-Core с поддержкой GUI на клиенте.");
+                    }
+                    return 1;
+                }))
                 .then(command.field("get", GET_USAGE))
                 .then(command.field("set", SET_USAGE))
                 .then(command.field("reset", RESET_USAGE))

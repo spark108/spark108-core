@@ -20,7 +20,7 @@ import java.nio.file.StandardCopyOption;
 
 final class ConfigurationJson {
     static final Gson GSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
-    private static final Gson PRETTY_GSON = new GsonBuilder().serializeNulls()
+    static final Gson PRETTY_GSON = new GsonBuilder().serializeNulls()
             .disableHtmlEscaping().setPrettyPrinting().create();
 
     private ConfigurationJson() {

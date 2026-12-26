@@ -42,6 +42,7 @@ public final class Spark108Core {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
+        ConfigPacket.register(event);
         event.registrar("1").optional().playToClient(SelectionPreview.TYPE, SelectionPreview.STREAM_CODEC,
                 (preview, context) -> SelectionPreviewRenderer.setSelectionPreview(preview));
     }
