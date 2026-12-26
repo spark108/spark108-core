@@ -1,12 +1,15 @@
 package ru.spark108.core.client;
 
+import java.awt.geom.Area;
+import java.awt.geom.Path2D;
+import java.awt.geom.PathIterator;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.DoubleStream;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.util.glu.GLU;
-import org.lwjgl.util.glu.GLUtessellator;
-import org.lwjgl.util.glu.GLUtessellatorCallbackAdapter;
 import ru.spark108.core.selection.SelectionShape;
 
 final class SelectionShapeMesh {
@@ -69,53 +72,75 @@ final class SelectionShapeMesh {
     }
 
     private static void polygonCaps(Builder mesh, double[][] ring, double bottom, double top) {
-        GLUtessellator tessellator = GLU.gluNewTess();
-        try {
-            GLUtessellatorCallbackAdapter callbacks = new GLUtessellatorCallbackAdapter() {
-                final double[][] triangle = new double[3][];
-                int count;
+        // Resolve intersections before pairing edges. A triangle fan would fill concavities.
+        Path2D.Double path = new Path2D.Double(Path2D.WIND_EVEN_ODD);
+        path.moveTo(ring[0][0], ring[0][2]);
+        for (int i = 1; i < ring.length; i++) {
+            path.lineTo(ring[i][0], ring[i][2]);
+        }
+        path.closePath();
 
-                @Override
-                public void vertex(Object value) {
-                    triangle[count++] = (double[]) value;
-                    if (count == 3) {
-                        double[] a = triangle[0];
-                        double[] b = triangle[1];
-                        double[] c = triangle[2];
-                        double cross = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
-                        if (cross < 0) {
-                            double[] swap = b;
-                            b = c;
-                            c = swap;
-                        }
-                        mesh.triangle(new double[] {a[0], bottom, a[1]}, new double[] {b[0], bottom, b[1]},
-                                new double[] {c[0], bottom, c[1]});
-                        mesh.triangle(new double[] {a[0], top, a[1]}, new double[] {c[0], top, c[1]},
-                                new double[] {b[0], top, b[1]});
-                        count = 0;
-                    }
-                }
-
-                @Override
-                public void combine(double[] position, Object[] input, float[] weights, Object[] output) {
-                    output[0] = position;
-                }
-            };
-            tessellator.gluTessCallback(GLU.GLU_TESS_VERTEX, callbacks);
-            // An edge callback makes GLU return individual triangles, including for concave polygons.
-            tessellator.gluTessCallback(GLU.GLU_TESS_EDGE_FLAG, callbacks);
-            tessellator.gluTessCallback(GLU.GLU_TESS_COMBINE, callbacks);
-            tessellator.gluTessNormal(0, 0, 1);
-            tessellator.gluTessBeginPolygon(null);
-            tessellator.gluTessBeginContour();
-            for (double[] point : ring) {
-                double[] planar = {point[0], point[2], 0};
-                tessellator.gluTessVertex(planar, 0, planar);
+        List<Edge> edges = new ArrayList<>();
+        TreeSet<Double> levels = new TreeSet<>();
+        double[] xy = new double[6];
+        double startX = 0, startZ = 0, lastX = 0, lastZ = 0;
+        for (PathIterator it = new Area(path).getPathIterator(null); !it.isDone(); it.next()) {
+            int type = it.currentSegment(xy);
+            if (type == PathIterator.SEG_MOVETO) {
+                startX = lastX = xy[0];
+                startZ = lastZ = xy[1];
+                continue;
             }
-            tessellator.gluTessEndContour();
-            tessellator.gluTessEndPolygon();
-        } finally {
-            tessellator.gluDeleteTess();
+            double x = type == PathIterator.SEG_CLOSE ? startX : xy[0];
+            double z = type == PathIterator.SEG_CLOSE ? startZ : xy[1];
+            if (lastZ != z) {
+                edges.add(lastZ < z ? new Edge(lastX, lastZ, x, z) : new Edge(x, z, lastX, lastZ));
+                levels.add(lastZ);
+                levels.add(z);
+            }
+            lastX = x;
+            lastZ = z;
+        }
+
+        // Between consecutive vertex heights each pair of edges bounds a trapezoid.
+        edges.sort(Comparator.comparingDouble(Edge::z0));
+        List<Edge> active = new ArrayList<>();
+        int next = 0;
+        for (double z0 : levels) {
+            Double z1 = levels.higher(z0);
+            if (z1 == null) {
+                break;
+            }
+            active.removeIf(edge -> edge.z1 <= z0);
+            while (next < edges.size() && edges.get(next).z0 <= z0) {
+                active.add(edges.get(next++));
+            }
+            active.sort(Comparator.comparingDouble(edge -> edge.xAt((z0 + z1) * 0.5)));
+            for (int i = 1; i < active.size(); i += 2) {
+                Edge left = active.get(i - 1);
+                Edge right = active.get(i);
+                cap(mesh, left, right, z0, z1, bottom);
+                cap(mesh, right, left, z0, z1, top);
+            }
+        }
+    }
+
+    private record Edge(double x0, double z0, double x1, double z1) {
+        double xAt(double z) {
+            return z == z1 ? x1 : x0 + (x1 - x0) * ((z - z0) / (z1 - z0));
+        }
+    }
+
+    private static void cap(Builder mesh, Edge a, Edge b, double z0, double z1, double y) {
+        double[] p = {a.xAt(z0), y, z0};
+        double[] q = {b.xAt(z0), y, z0};
+        double[] r = {b.xAt(z1), y, z1};
+        double[] s = {a.xAt(z1), y, z1};
+        if (p[0] != q[0]) {
+            mesh.triangle(p, q, r);
+        }
+        if (s[0] != r[0]) {
+            mesh.triangle(p, r, s);
         }
     }
 
@@ -227,14 +252,6 @@ final class SelectionShapeMesh {
         if (edges.add(key)) {
             mesh.edge(points[a], points[b]);
         }
-    }
-
-    static void draw(double[] coordinates, int mode, double x, double y, double z) {
-        GL11.glBegin(mode);
-        for (int i = 0; i < coordinates.length; i += 3) {
-            GL11.glVertex3d(coordinates[i] - x, coordinates[i + 1] - y, coordinates[i + 2] - z);
-        }
-        GL11.glEnd();
     }
 
     private static final class Builder {

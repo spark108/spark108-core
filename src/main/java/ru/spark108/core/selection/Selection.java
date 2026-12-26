@@ -1,6 +1,6 @@
 package ru.spark108.core.selection;
 
-import net.minecraft.util.ChunkCoordinates;
+import net.minecraft.core.BlockPos;
 
 /** A selection in the player's current world, with inclusive block coordinates. */
 public final class Selection {
@@ -13,17 +13,17 @@ public final class Selection {
     private final BlockMask mask;
     private final boolean cylinder;
 
-    Selection(ChunkCoordinates first, ChunkCoordinates second, BlockMask mask) {
+    Selection(BlockPos first, BlockPos second, BlockMask mask) {
         this(first, second, mask, false);
     }
 
-    Selection(ChunkCoordinates first, ChunkCoordinates second, BlockMask mask, boolean cylinder) {
-        minX = Math.min(first.posX, second.posX);
-        minY = Math.min(first.posY, second.posY);
-        minZ = Math.min(first.posZ, second.posZ);
-        maxX = Math.max(first.posX, second.posX);
-        maxY = Math.max(first.posY, second.posY);
-        maxZ = Math.max(first.posZ, second.posZ);
+    Selection(BlockPos first, BlockPos second, BlockMask mask, boolean cylinder) {
+        minX = Math.min(first.getX(), second.getX());
+        minY = Math.min(first.getY(), second.getY());
+        minZ = Math.min(first.getZ(), second.getZ());
+        maxX = Math.max(first.getX(), second.getX());
+        maxY = Math.max(first.getY(), second.getY());
+        maxZ = Math.max(first.getZ(), second.getZ());
         this.mask = mask;
         this.cylinder = cylinder;
     }

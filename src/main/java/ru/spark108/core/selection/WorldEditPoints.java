@@ -1,11 +1,11 @@
 package ru.spark108.core.selection;
 
 import java.lang.reflect.Field;
-import net.minecraft.util.ChunkCoordinates;
+import net.minecraft.core.BlockPos;
 
 final class WorldEditPoints {
     // The cuboid retains its coordinates after //desel. Only the selector tracks which points are set.
-    private static final ClassValue<Field[]> POSITIONS = new ClassValue<Field[]>() {
+    private static final ClassValue<Field[]> POSITIONS = new ClassValue<>() {
         @Override
         protected Field[] computeValue(Class<?> type) {
             for (Class<?> owner = type; owner != null; owner = owner.getSuperclass()) {
@@ -32,9 +32,9 @@ final class WorldEditPoints {
         }
     }
 
-    static ChunkCoordinates coordinates(Class<?> vector, Object point) throws ReflectiveOperationException {
-        return point == null ? null : new ChunkCoordinates((Integer) vector.getMethod("getBlockX").invoke(point),
-                (Integer) vector.getMethod("getBlockY").invoke(point), (Integer) vector.getMethod("getBlockZ").invoke(point));
+    static BlockPos coordinates(Class<?> vector, Object point) throws ReflectiveOperationException {
+        return point == null ? null : new BlockPos((int) vector.getMethod("x").invoke(point),
+                (int) vector.getMethod("y").invoke(point), (int) vector.getMethod("z").invoke(point));
     }
 
     private static Field[] fields(Class<?> owner, String first, String second) {

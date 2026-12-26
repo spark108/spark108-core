@@ -1,11 +1,10 @@
 package ru.spark108.core.selection;
 
-import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.UUID;
-import net.minecraft.entity.player.EntityPlayerMP;
-import net.minecraft.util.ChunkCoordinates;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
 
 final class BukkitWorldEditSelection {
     private final Class<?> bukkit;
@@ -34,19 +33,19 @@ final class BukkitWorldEditSelection {
                 ? new BukkitWorldEditSelection(bukkit, plugin) : null;
     }
 
-    Selection get(EntityPlayerMP player) throws ReflectiveOperationException {
+    Selection get(ServerPlayer player) throws ReflectiveOperationException {
         return read(player, null);
     }
 
-    SelectionPreview preview(EntityPlayerMP player) throws ReflectiveOperationException {
-        SelectionPreview preview = new SelectionPreview(player.worldObj.provider.dimensionId, true);
+    SelectionPreview preview(ServerPlayer player) throws ReflectiveOperationException {
+        SelectionPreview preview = new SelectionPreview(player.level().dimension().location(), true);
         read(player, preview);
         return preview;
     }
 
-    private Selection read(EntityPlayerMP player, SelectionPreview preview) throws ReflectiveOperationException {
+    private Selection read(ServerPlayer player, SelectionPreview preview) throws ReflectiveOperationException {
         Method getPlayer = bukkit.getMethod("getPlayer", UUID.class);
-        Object bukkitPlayer = getPlayer.invoke(null, player.getUniqueID());
+        Object bukkitPlayer = getPlayer.invoke(null, player.getUUID());
         if (bukkitPlayer == null) {
             return null;
         }
@@ -60,8 +59,8 @@ final class BukkitWorldEditSelection {
         Method getSelection = sessionType.getMethod("getSelection", getSelectionWorld.getReturnType());
 
         Method getWorld = getPlayer.getReturnType().getMethod("getWorld");
-        Class<?> bukkitWorld = Class.forName("com.sk89q.worldedit.bukkit.BukkitWorld", false, loader);
-        Object currentWorld = bukkitWorld.getConstructor(getWorld.getReturnType()).newInstance(getWorld.invoke(bukkitPlayer));
+        Class<?> adapter = Class.forName("com.sk89q.worldedit.bukkit.BukkitAdapter", false, loader);
+        Object currentWorld = adapter.getMethod("adapt", getWorld.getReturnType()).invoke(null, getWorld.invoke(bukkitPlayer));
         if (preview != null && !currentWorld.equals(getSelectionWorld.invoke(session))) {
             return null;
         }
@@ -77,15 +76,15 @@ final class BukkitWorldEditSelection {
         Selection selection = region == null ? null : toSelection(region, getSelection.getReturnType(), loader);
         if (preview != null) {
             preview.setBounds(selection);
-            Method getSelector = sessionType.getMethod("getRegionSelector");
-            WorldEditShapes.read(getSelector.invoke(session), getSelector.getReturnType(), preview);
+            Method getSelector = sessionType.getMethod("getRegionSelector", getSelectionWorld.getReturnType());
+            WorldEditShapes.read(getSelector.invoke(session, currentWorld), getSelector.getReturnType(), preview);
         }
         return selection;
     }
 
-    boolean execute(EntityPlayerMP player, String command) throws ReflectiveOperationException {
+    boolean execute(ServerPlayer player, String command) throws ReflectiveOperationException {
         Method getPlayer = bukkit.getMethod("getPlayer", UUID.class);
-        Object bukkitPlayer = getPlayer.invoke(null, player.getUniqueID());
+        Object bukkitPlayer = getPlayer.invoke(null, player.getUUID());
         return bukkitPlayer != null && Boolean.TRUE.equals(getPlayer.getReturnType()
                 .getMethod("performCommand", String.class).invoke(bukkitPlayer, command));
     }
@@ -94,16 +93,16 @@ final class BukkitWorldEditSelection {
             throws ReflectiveOperationException {
         Method getMin = regionType.getMethod("getMinimumPoint");
         Class<?> vector = getMin.getReturnType();
-        ChunkCoordinates min = WorldEditPoints.coordinates(vector, getMin.invoke(region));
-        ChunkCoordinates max = WorldEditPoints.coordinates(vector, regionType.getMethod("getMaximumPoint").invoke(region));
+        BlockPos min = WorldEditPoints.coordinates(vector, getMin.invoke(region));
+        BlockPos max = WorldEditPoints.coordinates(vector, regionType.getMethod("getMaximumPoint").invoke(region));
         Class<?> cuboid = Class.forName("com.sk89q.worldedit.regions.CuboidRegion", false, loader);
         Selection.BlockMask mask = null;
         if (!cuboid.isInstance(region)) {
             Method contains = regionType.getMethod("contains", vector);
-            Constructor<?> point = vector.getConstructor(int.class, int.class, int.class);
+            Method point = vector.getMethod("at", int.class, int.class, int.class);
             mask = (x, y, z) -> {
                 try {
-                    return Boolean.TRUE.equals(contains.invoke(region, point.newInstance(x, y, z)));
+                    return Boolean.TRUE.equals(contains.invoke(region, point.invoke(null, x, y, z)));
                 } catch (ReflectiveOperationException e) {
                     throw new IllegalStateException("Could not read WorldEdit region geometry", e);
                 }

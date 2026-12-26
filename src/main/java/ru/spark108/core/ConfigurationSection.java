@@ -3,14 +3,13 @@ package ru.spark108.core;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import com.mojang.logging.LogUtils;
+import org.slf4j.Logger;
 
 import java.io.IOException;
 import java.lang.reflect.Type;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -30,9 +29,8 @@ public final class ConfigurationSection {
     public static final String DEFAULT_ROOT = "spark108";
     private static final Pattern PATH_PART = Pattern.compile("[a-zA-Z0-9_-]+");
     private static final Pattern WINDOWS_DEVICE_NAME = Pattern.compile("(?i)CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]");
-    private static final Logger LOGGER = LogManager.getLogger(Spark108Core.MOD_ID);
-    private static final List<JsonPrimitive> BOOLEAN_CHOICES = Collections.unmodifiableList(
-            Arrays.asList(new JsonPrimitive(true), new JsonPrimitive(false)));
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final List<JsonPrimitive> BOOLEAN_CHOICES = List.of(new JsonPrimitive(true), new JsonPrimitive(false));
 
     private final String modId;
     private final String fileName;
@@ -166,10 +164,7 @@ public final class ConfigurationSection {
     }
 
     private void saveValue(String key, JsonElement value) throws IOException {
-        JsonObject updated = new JsonObject();
-        for (Map.Entry<String, JsonElement> entry : values.entrySet()) {
-            updated.add(entry.getKey(), entry.getValue());
-        }
+        JsonObject updated = values.deepCopy();
         updated.add(key, value);
         ConfigurationJson.write(file, updated);
         values = updated;
@@ -221,7 +216,7 @@ public final class ConfigurationSection {
             try {
                 listener.accept(this);
             } catch (RuntimeException failure) {
-                LOGGER.error("Configuration listener failed for " + address(), failure);
+                LOGGER.error("Configuration listener failed for {}", address(), failure);
             }
         }
     }
@@ -232,10 +227,9 @@ public final class ConfigurationSection {
         private final Set<JsonPrimitive> enumChoices;
 
         private Field(Object value) {
-            defaultValue = value instanceof JsonElement
-                    ? GSON.fromJson(GSON.toJson((JsonElement) value), JsonElement.class) : GSON.toJsonTree(value);
-            if (value instanceof Enum<?>) {
-                javaType = ((Enum<?>) value).getDeclaringClass();
+            defaultValue = value instanceof JsonElement element ? element.deepCopy() : GSON.toJsonTree(value);
+            if (value instanceof Enum<?> constantValue) {
+                javaType = constantValue.getDeclaringClass();
                 Set<JsonPrimitive> names = new LinkedHashSet<>();
                 for (Object constant : javaType.getEnumConstants()) {
                     names.add(GSON.toJsonTree(constant, javaType).getAsJsonPrimitive());
@@ -243,8 +237,8 @@ public final class ConfigurationSection {
                 enumChoices = Collections.unmodifiableSet(names);
             } else {
                 // Collection implementations from callers need not be constructible by Gson.
-                javaType = value == null || value instanceof JsonElement || value instanceof Collection
-                        || value instanceof Map ? null : value.getClass();
+                javaType = value == null || value instanceof JsonElement || value instanceof Collection<?>
+                        || value instanceof Map<?, ?> ? null : value.getClass();
                 enumChoices = Collections.emptySet();
             }
         }
@@ -270,7 +264,10 @@ public final class ConfigurationSection {
             if (javaType != null) {
                 try {
                     validateNumber(value);
-                    GSON.fromJson(GSON.toJson(value), javaType);
+                    Object parsed = GSON.fromJson(value, javaType);
+                    if (javaType.isEnum() && parsed == null) {
+                        throw new IllegalArgumentException("Unknown enum value.");
+                    }
                 } catch (RuntimeException invalid) {
                     throw new IllegalArgumentException("Invalid " + javaType.getSimpleName() + " value for " + key + ".", invalid);
                 }

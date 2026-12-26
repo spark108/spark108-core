@@ -1,42 +1,49 @@
 # Spark108-Core
 
-Библиотека JSON-конфигураций и выделения областей для модов Minecraft Forge 1.7.10. Для сборки нужен JDK 8. Запустите `./gradlew build` или `.\gradlew.bat build` в Windows. В `build/libs` появятся два файла.
+Библиотека для Minecraft 1.21.1 и NeoForge 21.1.248 управляет JSON-конфигурациями и выделением областей. Настройки меняются командой `/cmgr`. Клиент показывает границы области, выбранной на сервере.
 
-- `Spark108-Core-1.2.jar` положите в папку `mods` клиента или сервера Forge.
-- `Spark108-Core-1.2-dev.jar` подключите как зависимость в среде разработки ForgeGradle с MCP-именами.
+## Установка и сборка
+
+Для сборки нужен JDK 21. Запустите `./gradlew build` или `.\gradlew.bat build` в Windows. Установите `build/libs/Spark108-Core-neoforge-1.21.1-1.2.0.jar` на клиент и сервер. Для сборки без загрузки WorldEdit из Modrinth укажите путь к его JAR через `-PworldEditJar=/path/to/worldedit-mod-7.3.8.jar`.
 
 ## Регистрация конфигурации
 
-Положите `Spark108-Core-1.2-dev.jar` в папку `libs` своего проекта и добавьте зависимость в его `build.gradle`.
+В проекте мода подключите JAR как зависимость.
 
 ```groovy
 dependencies {
-    implementation files('libs/Spark108-Core-1.2-dev.jar')
+    implementation files('libs/Spark108-Core-neoforge-1.21.1-1.2.0.jar')
 }
 ```
 
-Для старого шаблона ForgeGradle с Gradle 2.x используйте `compile files('libs/Spark108-Core-1.2-dev.jar')`. При установке готового мода положите обычный `Spark108-Core-1.2.jar` рядом с ним в папку `mods`.
+В `META-INF/neoforge.mods.toml` укажите зависимость, чтобы ядро инициализировалось прежде мода-потребителя.
 
-Зависимость в `@Mod` задаёт порядок загрузки. В `preInit` сначала зарегистрируйте обработчик, затем секцию и примените загруженные значения.
+```toml
+[[dependencies.welcome]]
+modId="spark108core"
+type="required"
+versionRange="[1.2.0,)"
+ordering="AFTER"
+side="BOTH"
+```
+
+В конструкторе подпишитесь на изменения, зарегистрируйте секцию и примените начальные значения.
 
 ```java
 package example.welcome;
 
-import cpw.mods.fml.common.Mod;
-import cpw.mods.fml.common.event.FMLPreInitializationEvent;
+import net.neoforged.fml.common.Mod;
 import ru.spark108.core.ConfigManager;
 import ru.spark108.core.ConfigurationSection;
 
-@Mod(modid = WelcomeMod.MOD_ID, name = "Welcome Mod", version = "1.0",
-        dependencies = "required-after:spark108core")
+@Mod(WelcomeMod.MOD_ID)
 public final class WelcomeMod {
     public static final String MOD_ID = "welcome";
 
     private String greeting;
     private int limit;
 
-    @Mod.EventHandler
-    public void preInit(FMLPreInitializationEvent event) {
+    public WelcomeMod() {
         ConfigurationSection config = new ConfigurationSection(MOD_ID)
                 .add("greeting", "Привет")
                 .add("limit", 10);
@@ -91,13 +98,15 @@ public final class WelcomeMod {
 
 ## Выделение областей
 
-`Spark108Core.getSelectionManager()` доступен после `preInit` ядра. Мод-потребитель может добавить в `@Mod` зависимость `required-after:spark108core@[1.2,)`. Вызывайте методы менеджера в серверном потоке.
+`Spark108Core.getSelectionManager()` доступен после инициализации ядра. Параметр игрока имеет тип `ServerPlayer`, а координаты точки возвращаются как `BlockPos`. Вызывайте методы менеджера в серверном потоке.
 
 - `setPosition(player, first, args...)` ставит точку под ногами игрока или передаёт команду WorldEdit. При делегировании метод возвращает `null`.
 - `clearSelection(player)` снимает выделение игрока и возвращает `true`, если использовалось встроенное выделение.
 - `getSelection(player)` возвращает полное выделение текущего мира или `null`. Координаты границ включительны, а `contains(x, y, z)` проверяет принадлежность блока фактической форме выделения. Методы `isCuboid()` и `isCylinder()` определяют прямоугольную и цилиндрическую области.
 
-Поддерживаются мод WorldEdit для Forge и плагин WorldEdit на Bukkit-совместимом Forge-сервере. При их отсутствии ядро хранит две точки игрока. Если у клиента нет WorldEdit CUI, ядро показывает форму области с чётким контуром и гранями с непрозрачностью 25%. Поддерживаются режимы `cuboid`, `extend`, `poly`, `ellipsoid`, `sphere`, `cyl` и `convex`. Блок первой точки имеет зелёный контур, а остальные точки отмечаются красным. У многоугольника WorldEdit хранит горизонтальные координаты вершин, поэтому они показаны на нижней границе. У сферы, эллипсоида и цилиндра отмечается центр, а радиусы видны по форме области.
+Поддерживаются мод WorldEdit 7.3 для NeoForge и плагин WorldEdit 7 на совместимом гибридном сервере с Bukkit API. При их отсутствии ядро хранит две точки игрока. Если у клиента нет WorldEdit CUI, ядро показывает форму области с чётким контуром и гранями с непрозрачностью 25%. Поддерживаются режимы `cuboid`, `extend`, `poly`, `ellipsoid`, `sphere`, `cyl` и `convex`. Блок первой точки имеет зелёный контур, а остальные точки отмечаются красным. У многоугольника WorldEdit хранит горизонтальные координаты вершин, поэтому они показаны на нижней границе. У сферы, эллипсоида и цилиндра отмечается центр, а радиусы видны по форме области.
+
+Ядро передаёт выделение по собственному каналу `spark108core:selection_preview`. Для этого достаточно установить его с обеих сторон. Без клиента WorldEdit CUI не вызывайте `/we cui`, эта команда принудительно включает в WorldEdit отправку пакетов CUI.
 
 Параметр `selectionPreviewEnabled` в `config/spark108/core/config.json` включён по умолчанию. На сервере он управляет отправкой рамки всем клиентам с ядром. Локальный параметр клиента управляет её отображением. Выделение и API продолжают работать при выключенной визуализации.
 

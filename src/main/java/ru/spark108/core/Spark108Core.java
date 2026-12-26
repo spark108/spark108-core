@@ -1,61 +1,52 @@
 package ru.spark108.core;
 
-import cpw.mods.fml.common.FMLCommonHandler;
-import cpw.mods.fml.common.Mod;
-import cpw.mods.fml.common.SidedProxy;
-import cpw.mods.fml.common.event.FMLInitializationEvent;
-import cpw.mods.fml.common.event.FMLPreInitializationEvent;
-import cpw.mods.fml.common.event.FMLServerStartingEvent;
-import cpw.mods.fml.common.network.NetworkRegistry;
-import cpw.mods.fml.common.network.simpleimpl.SimpleNetworkWrapper;
-import cpw.mods.fml.relauncher.Side;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import ru.spark108.core.client.SelectionPreviewRenderer;
 import ru.spark108.core.selection.SelectionManager;
 import ru.spark108.core.selection.SelectionPreview;
 
-@Mod(modid = Spark108Core.MOD_ID, name = "Spark108-Core", version = "@VERSION@",
-        acceptedMinecraftVersions = "[1.7.10]", acceptableRemoteVersions = "*", dependencies = "after:worldedit")
+@Mod(Spark108Core.MOD_ID)
 public final class Spark108Core {
     public static final String MOD_ID = "spark108core";
     private static final String SELECTION_PREVIEW_ENABLED = "selectionPreviewEnabled";
     private static volatile boolean selectionPreviewEnabled;
-    private static SelectionManager selections;
+    private static final SelectionManager SELECTIONS = new SelectionManager();
 
-    @SidedProxy(clientSide = "ru.spark108.core.client.ClientProxy", serverSide = "ru.spark108.core.CommonProxy")
-    public static CommonProxy proxy;
+    public Spark108Core(IEventBus modBus) {
+        ConfigManager.initialize(FMLPaths.CONFIGDIR.get());
+        ConfigurationSection settings = new ConfigurationSection("core").add(SELECTION_PREVIEW_ENABLED, true);
+        settings.addChangeListener(Spark108Core::applySettings);
+        ConfigManager.register(settings);
+        applySettings(settings);
+
+        modBus.addListener(Spark108Core::registerPayloads);
+        NeoForge.EVENT_BUS.register(SELECTIONS);
+        NeoForge.EVENT_BUS.addListener(Spark108Core::registerCommands);
+    }
 
     public static SelectionManager getSelectionManager() {
-        return selections;
+        return SELECTIONS;
     }
 
     public static boolean isSelectionPreviewEnabled() {
         return selectionPreviewEnabled;
     }
 
-    @Mod.EventHandler
-    public void preInit(FMLPreInitializationEvent event) {
-        ConfigManager.initialize(event.getModConfigurationDirectory().toPath());
-        ConfigurationSection settings = new ConfigurationSection("core").add(SELECTION_PREVIEW_ENABLED, true);
-        settings.addChangeListener(Spark108Core::applySettings);
-        ConfigManager.register(settings);
-        applySettings(settings);
-
-        SimpleNetworkWrapper network = NetworkRegistry.INSTANCE.newSimpleChannel(SelectionManager.CHANNEL);
-        network.registerMessage(SelectionPreview.Handler.class, SelectionPreview.class, 0, Side.CLIENT);
-        selections = new SelectionManager(network);
-    }
-
     private static void applySettings(ConfigurationSection settings) {
         selectionPreviewEnabled = settings.get(SELECTION_PREVIEW_ENABLED, Boolean.class);
     }
 
-    @Mod.EventHandler
-    public void init(FMLInitializationEvent event) {
-        FMLCommonHandler.instance().bus().register(selections);
-        proxy.registerClientEvents();
+    private static void registerPayloads(RegisterPayloadHandlersEvent event) {
+        event.registrar("1").optional().playToClient(SelectionPreview.TYPE, SelectionPreview.STREAM_CODEC,
+                (preview, context) -> SelectionPreviewRenderer.setSelectionPreview(preview));
     }
 
-    @Mod.EventHandler
-    public void serverStarting(FMLServerStartingEvent event) {
-        event.registerServerCommand(new ConfigCommand());
+    private static void registerCommands(RegisterCommandsEvent event) {
+        ConfigCommand.register(event.getDispatcher());
     }
 }

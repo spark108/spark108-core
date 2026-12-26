@@ -1,0 +1,31 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="LuxinfineTeam License Version 2.2"
+
+[[mods]]
+modId="spark108core"
+version="${version}"
+displayName="Spark108-Core"
+authors="Spark108"
+description="Общие JSON-настройки, команда /cmgr и выделение областей с визуализацией границ."
+
+[[dependencies.spark108core]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.248,21.2)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.spark108core]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.spark108core]]
+modId="worldedit"
+type="optional"
+versionRange="[7.3,8)"
+ordering="AFTER"
+side="BOTH"

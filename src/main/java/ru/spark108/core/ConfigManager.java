@@ -3,9 +3,9 @@ package ru.spark108.core;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -26,7 +26,7 @@ public final class ConfigManager {
     public static synchronized void register(ConfigurationSection section) {
         Objects.requireNonNull(section, "section");
         if (configDirectory == null) {
-            throw new IllegalStateException("Register configurations during or after Forge preInit, after Spark108-Core.");
+            throw new IllegalStateException("Register configurations after Spark108-Core has initialized on NeoForge.");
         }
         Path file = resolve(section.getModId(), section.getFileName(), section.getRoot());
         if (SECTIONS.containsKey(file)) {
@@ -57,7 +57,7 @@ public final class ConfigManager {
     }
 
     static synchronized Collection<ConfigurationSection> registeredSections() {
-        return new ArrayList<>(SECTIONS.values());
+        return List.copyOf(SECTIONS.values());
     }
 
     static synchronized Set<String> list(String[] address) {

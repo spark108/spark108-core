@@ -2,7 +2,6 @@ package ru.spark108.core;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
@@ -28,21 +27,20 @@ final class ConfigurationJson {
     }
 
     static JsonElement parse(String text) throws IOException {
-        // Minecraft's Gson 2.2.4 requires a top-level object or array in strict mode.
-        JsonArray values = parse(new StringReader("[" + text + "]")).getAsJsonArray();
-        if (values.size() != 1) {
-            throw new IOException("Expected one JSON value.");
-        }
-        return values.get(0);
+        return parse(new StringReader(text));
     }
 
     private static JsonElement parse(Reader source) throws IOException {
         JsonReader reader = new JsonReader(source);
-        JsonElement element = GSON.getAdapter(JsonElement.class).read(reader);
-        if (reader.peek() != JsonToken.END_DOCUMENT) {
-            throw new IOException("Unexpected data following the JSON value.");
+        try {
+            JsonElement element = GSON.getAdapter(JsonElement.class).read(reader);
+            if (reader.peek() != JsonToken.END_DOCUMENT) {
+                throw new IOException("Unexpected data following the JSON value.");
+            }
+            return element;
+        } catch (JsonParseException | IllegalStateException | NumberFormatException invalid) {
+            throw new IOException("Invalid JSON. " + invalid.getMessage(), invalid);
         }
-        return element;
     }
 
     static JsonObject read(Path file) throws IOException {

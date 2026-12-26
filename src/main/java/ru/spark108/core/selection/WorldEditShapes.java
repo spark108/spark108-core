@@ -7,7 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 import static ru.spark108.core.selection.SelectionShape.Type.*;
 
-/** Reads the common Forge and Bukkit WorldEdit geometry without loading either API on the client. */
+/** Reads the common NeoForge and Bukkit WorldEdit geometry without loading either API on the client. */
 final class WorldEditShapes {
     private WorldEditShapes() {
     }
@@ -59,9 +59,9 @@ final class WorldEditShapes {
         int y = ((Number) call(region, "getMinimumY")).intValue();
         int i = 0;
         for (Object point : points) {
-            vertices[i++] = axis(point, "getX");
+            vertices[i++] = axis(point, "x");
             vertices[i++] = y;
-            vertices[i++] = axis(point, "getZ");
+            vertices[i++] = axis(point, "z");
         }
         return new SelectionShape(POLYGON, vertices, new int[0]);
     }
@@ -75,11 +75,12 @@ final class WorldEditShapes {
         Map<Object, Integer> indices = new HashMap<>();
         int vertex = 0;
         for (Object point : points) {
-            indices.put(point, vertex);
+            // Region vertices are BlockVector3, but Triangle.getVertex returns Vector3.
+            indices.put(call(point, "toVector3"), vertex);
             int i = 3 * vertex++;
-            vertices[i] = axis(point, "getX");
-            vertices[i + 1] = axis(point, "getY");
-            vertices[i + 2] = axis(point, "getZ");
+            vertices[i] = axis(point, "x");
+            vertices[i + 1] = axis(point, "y");
+            vertices[i + 2] = axis(point, "z");
         }
         Collection<?> triangles = (Collection<?>) call(region, "getTriangles");
         int[] faces = new int[3 * triangles.size()];
@@ -96,9 +97,9 @@ final class WorldEditShapes {
     private static SelectionShape curved(Object region, SelectionShape.Type type) throws ReflectiveOperationException {
         Object center = call(region, "getCenter");
         Object radius = call(region, "getRadius");
-        return new SelectionShape(type, new double[] {axis(center, "getX") + 0.5D, axis(center, "getY") + 0.5D,
-                axis(center, "getZ") + 0.5D, axis(radius, "getX") + 0.5D,
-                type == ELLIPSOID ? axis(radius, "getY") + 0.5D : 0.0D, axis(radius, "getZ") + 0.5D}, new int[0]);
+        return new SelectionShape(type, new double[] {axis(center, "x") + 0.5D, axis(center, "y") + 0.5D,
+                axis(center, "z") + 0.5D, axis(radius, "x") + 0.5D,
+                type == ELLIPSOID ? axis(radius, "y") + 0.5D : 0.0D, axis(radius, "z") + 0.5D}, new int[0]);
     }
 
     private static Object call(Object target, String method) throws ReflectiveOperationException {

@@ -1,28 +1,82 @@
 package ru.spark108.core.selection;
 
-import cpw.mods.fml.common.network.simpleimpl.IMessage;
-import cpw.mods.fml.common.network.simpleimpl.IMessageHandler;
-import cpw.mods.fml.common.network.simpleimpl.MessageContext;
-import io.netty.buffer.ByteBuf;
 import java.util.Arrays;
 import java.util.Objects;
-import net.minecraft.util.ChunkCoordinates;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 import ru.spark108.core.Spark108Core;
 
-public final class SelectionPreview implements IMessage {
-    public int dimension;
-    public boolean worldEdit;
+public final class SelectionPreview implements CustomPacketPayload {
+    public static final Type<SelectionPreview> TYPE = new Type<>(
+            ResourceLocation.fromNamespaceAndPath(Spark108Core.MOD_ID, "selection_preview"));
+    public static final StreamCodec<FriendlyByteBuf, SelectionPreview> STREAM_CODEC =
+            CustomPacketPayload.codec(SelectionPreview::write, SelectionPreview::new);
+
+    private static final int WORLD_EDIT = 1;
+    private static final int BOUNDS = 2;
+    private static final int FIRST = 4;
+    private static final int SECOND = 8;
+    private static final int SHAPE = 16;
+
+    public final ResourceLocation dimension;
+    public final boolean worldEdit;
     public int[] bounds;
-    public ChunkCoordinates first;
-    public ChunkCoordinates second;
+    public BlockPos first;
+    public BlockPos second;
     public SelectionShape shape;
 
-    public SelectionPreview() {
-    }
-
-    SelectionPreview(int dimension, boolean worldEdit) {
+    SelectionPreview(ResourceLocation dimension, boolean worldEdit) {
         this.dimension = dimension;
         this.worldEdit = worldEdit;
+    }
+
+    private SelectionPreview(FriendlyByteBuf buffer) {
+        dimension = buffer.readResourceLocation();
+        int flags = buffer.readUnsignedByte();
+        worldEdit = (flags & WORLD_EDIT) != 0;
+        if ((flags & BOUNDS) != 0) {
+            bounds = new int[6];
+            for (int i = 0; i < bounds.length; i++) {
+                bounds[i] = buffer.readInt();
+            }
+        }
+        if ((flags & FIRST) != 0) {
+            first = buffer.readBlockPos();
+        }
+        if ((flags & SECOND) != 0) {
+            second = buffer.readBlockPos();
+        }
+        if ((flags & SHAPE) != 0) {
+            shape = SelectionShape.read(buffer);
+        }
+    }
+
+    private void write(FriendlyByteBuf buffer) {
+        buffer.writeResourceLocation(dimension);
+        buffer.writeByte((worldEdit ? WORLD_EDIT : 0) | (bounds != null ? BOUNDS : 0)
+                | (first != null ? FIRST : 0) | (second != null ? SECOND : 0) | (shape != null ? SHAPE : 0));
+        if (bounds != null) {
+            for (int coordinate : bounds) {
+                buffer.writeInt(coordinate);
+            }
+        }
+        if (first != null) {
+            buffer.writeBlockPos(first);
+        }
+        if (second != null) {
+            buffer.writeBlockPos(second);
+        }
+        if (shape != null) {
+            shape.write(buffer);
+        }
+    }
+
+    @Override
+    public Type<SelectionPreview> type() {
+        return TYPE;
     }
 
     void setBounds(Selection selection) {
@@ -37,68 +91,9 @@ public final class SelectionPreview implements IMessage {
     }
 
     boolean matches(SelectionPreview other) {
-        return other != null && dimension == other.dimension && worldEdit == other.worldEdit
+        return other != null && dimension.equals(other.dimension) && worldEdit == other.worldEdit
                 && Arrays.equals(bounds, other.bounds)
                 && Objects.equals(first, other.first) && Objects.equals(second, other.second)
                 && (shape == null ? other.shape == null : shape.matches(other.shape));
-    }
-
-    @Override
-    public void fromBytes(ByteBuf buffer) {
-        dimension = buffer.readInt();
-        worldEdit = buffer.readBoolean();
-        if (buffer.readBoolean()) {
-            bounds = new int[6];
-            for (int index = 0; index < bounds.length; index++) {
-                bounds[index] = buffer.readInt();
-            }
-        } else {
-            bounds = null;
-        }
-        // Earlier versions send only the bounds. Keep decoding those packets.
-        int points = buffer.isReadable() ? buffer.readUnsignedByte() : 0;
-        first = (points & 1) != 0 ? readPoint(buffer) : null;
-        second = (points & 2) != 0 ? readPoint(buffer) : null;
-        shape = (points & 4) != 0 ? SelectionShape.read(buffer) : null;
-    }
-
-    @Override
-    public void toBytes(ByteBuf buffer) {
-        buffer.writeInt(dimension);
-        buffer.writeBoolean(worldEdit);
-        buffer.writeBoolean(bounds != null);
-        if (bounds != null) {
-            for (int coordinate : bounds) {
-                buffer.writeInt(coordinate);
-            }
-        }
-        if (first != null || second != null || shape != null) {
-            buffer.writeByte((first == null ? 0 : 1) | (second == null ? 0 : 2) | (shape == null ? 0 : 4));
-            if (first != null) {
-                writePoint(buffer, first);
-            }
-            if (second != null) {
-                writePoint(buffer, second);
-            }
-            if (shape != null) {
-                shape.write(buffer);
-            }
-        }
-    }
-
-    private static ChunkCoordinates readPoint(ByteBuf buffer) {
-        return new ChunkCoordinates(buffer.readInt(), buffer.readInt(), buffer.readInt());
-    }
-
-    private static void writePoint(ByteBuf buffer, ChunkCoordinates point) {
-        buffer.writeInt(point.posX).writeInt(point.posY).writeInt(point.posZ);
-    }
-
-    public static final class Handler implements IMessageHandler<SelectionPreview, IMessage> {
-        @Override
-        public IMessage onMessage(SelectionPreview message, MessageContext context) {
-            Spark108Core.proxy.setSelectionPreview(message);
-            return null;
-        }
     }
 }

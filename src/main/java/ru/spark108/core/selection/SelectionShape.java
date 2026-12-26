@@ -35,6 +35,9 @@ public final class SelectionShape {
         double[] coordinates = new double[length];
         for (int i = 0; i < length; i++) {
             coordinates[i] = buffer.readDouble();
+            if (!Double.isFinite(coordinates[i])) {
+                throw new IllegalArgumentException("Invalid selection coordinate");
+            }
         }
         int count = buffer.readInt();
         if (count < 0 || count > buffer.readableBytes() / Integer.BYTES || count % 3 != 0) {

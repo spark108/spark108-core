@@ -1,46 +1,34 @@
 package ru.spark108.core.selection;
 
-import cpw.mods.fml.common.Loader;
-import cpw.mods.fml.common.eventhandler.SubscribeEvent;
-import cpw.mods.fml.common.gameevent.PlayerEvent;
-import cpw.mods.fml.common.gameevent.TickEvent;
-import cpw.mods.fml.common.network.FMLNetworkEvent;
-import cpw.mods.fml.common.network.simpleimpl.SimpleNetworkWrapper;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import net.minecraft.entity.player.EntityPlayerMP;
-import net.minecraft.network.NetworkManager;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.util.ChunkCoordinates;
-import net.minecraft.util.MathHelper;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 import ru.spark108.core.Spark108Core;
 
 /** Manages server-side player selections for use on the server thread. */
 public final class SelectionManager {
-    public static final String CHANNEL = "spark108select";
     private static final int PREVIEW_INTERVAL = 5;
 
-    private final SimpleNetworkWrapper network;
     private final Map<UUID, Corners> nativeSelections = new HashMap<>();
     private final Map<UUID, SelectionPreview> sentPreviews = new HashMap<>();
-    private final Set<NetworkManager> previewClients = Collections.newSetFromMap(new ConcurrentHashMap<>());
-
-    public SelectionManager(SimpleNetworkWrapper network) {
-        this.network = network;
-    }
 
     /** Returns the completed selection in the current world, or null until both points are set. */
-    public Selection getSelection(EntityPlayerMP player) {
+    public Selection getSelection(ServerPlayer player) {
         try {
-            boolean forge = Loader.isModLoaded("worldedit");
-            BukkitWorldEditSelection plugin = forge ? null : BukkitWorldEditSelection.find();
-            if (forge) {
+            if (ModList.get().isLoaded("worldedit")) {
                 return WorldEditSelection.get(player);
             }
+            BukkitWorldEditSelection plugin = BukkitWorldEditSelection.find();
             if (plugin != null) {
                 return plugin.get(player);
             }
@@ -53,14 +41,14 @@ public final class SelectionManager {
 
     public boolean hasWorldEdit() {
         try {
-            return Loader.isModLoaded("worldedit") || BukkitWorldEditSelection.find() != null;
+            return ModList.get().isLoaded("worldedit") || BukkitWorldEditSelection.find() != null;
         } catch (ReflectiveOperationException | LinkageError e) {
             throw new IllegalStateException("Could not detect the WorldEdit plugin", e);
         }
     }
 
     /** Sets a point at the player's feet, or returns null when the operation was forwarded to WorldEdit. */
-    public ChunkCoordinates setPosition(EntityPlayerMP player, boolean first, String... worldEditArguments) {
+    public BlockPos setPosition(ServerPlayer player, boolean first, String... worldEditArguments) {
         if (dispatchWorldEdit(player, first ? "/pos1" : "/pos2", worldEditArguments)) {
             return null;
         }
@@ -68,37 +56,35 @@ public final class SelectionManager {
             throw new IllegalArgumentException("Built-in selection positions use the player's current location");
         }
 
-        UUID playerId = player.getUniqueID();
-        int dimension = player.worldObj.provider.dimensionId;
-        Corners corners = nativeSelections.get(playerId);
-        if (corners == null || corners.dimension != dimension) {
-            corners = new Corners(dimension);
-            nativeSelections.put(playerId, corners);
+        Corners corners = nativeCorners(player);
+        if (corners == null) {
+            corners = new Corners(player.level().dimension().location());
+            nativeSelections.put(player.getUUID(), corners);
         }
-        ChunkCoordinates point = new ChunkCoordinates(MathHelper.floor_double(player.posX),
-                MathHelper.floor_double(player.boundingBox.minY), MathHelper.floor_double(player.posZ));
+        BlockPos point = player.blockPosition().immutable();
         if (first) {
             corners.first = point;
         } else {
             corners.second = point;
         }
-        return new ChunkCoordinates(point);
+        return point;
     }
 
     /** Clears the selection. Returns true when the built-in selection handled the operation. */
-    public boolean clearSelection(EntityPlayerMP player) {
+    public boolean clearSelection(ServerPlayer player) {
         if (dispatchWorldEdit(player, "/desel")) {
             return false;
         }
-        nativeSelections.remove(player.getUniqueID());
+        nativeSelections.remove(player.getUUID());
         return true;
     }
 
-    private boolean dispatchWorldEdit(EntityPlayerMP player, String alias, String... arguments) {
+    private boolean dispatchWorldEdit(ServerPlayer player, String alias, String... arguments) {
         String command = arguments.length == 0 ? alias : alias + " " + String.join(" ", arguments);
         try {
-            if (Loader.isModLoaded("worldedit")) {
-                MinecraftServer.getServer().getCommandManager().executeCommand(player, "/" + command);
+            if (ModList.get().isLoaded("worldedit")) {
+                // performPrefixedCommand strips one slash. The second belongs to WorldEdit's command name.
+                player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack(), "/" + command);
                 return true;
             }
             BukkitWorldEditSelection plugin = BukkitWorldEditSelection.find();
@@ -114,16 +100,16 @@ public final class SelectionManager {
         }
     }
 
-    private SelectionPreview preview(EntityPlayerMP player, boolean forge, BukkitWorldEditSelection plugin)
+    private SelectionPreview preview(ServerPlayer player, boolean worldEdit, BukkitWorldEditSelection plugin)
             throws ReflectiveOperationException {
-        if (forge) {
+        if (worldEdit) {
             return WorldEditSelection.preview(player);
         }
         if (plugin != null) {
             return plugin.preview(player);
         }
         Corners corners = nativeCorners(player);
-        SelectionPreview preview = new SelectionPreview(player.worldObj.provider.dimensionId, false);
+        SelectionPreview preview = new SelectionPreview(player.level().dimension().location(), false);
         if (corners != null) {
             preview.first = corners.first;
             preview.second = corners.second;
@@ -132,54 +118,56 @@ public final class SelectionManager {
         return preview;
     }
 
-    private Corners nativeCorners(EntityPlayerMP player) {
-        Corners corners = nativeSelections.get(player.getUniqueID());
-        return corners != null && corners.dimension == player.worldObj.provider.dimensionId ? corners : null;
+    private Corners nativeCorners(ServerPlayer player) {
+        Corners corners = nativeSelections.get(player.getUUID());
+        return corners != null && corners.dimension.equals(player.level().dimension().location()) ? corners : null;
     }
 
     @SubscribeEvent
-    public void onServerTick(TickEvent.ServerTickEvent event) {
-        MinecraftServer server = MinecraftServer.getServer();
-        if (event.phase != TickEvent.Phase.END || server == null || server.getConfigurationManager() == null
-                || server.getTickCounter() % PREVIEW_INTERVAL != 0 || previewClients.isEmpty()) {
+    public void onServerTick(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
+        if (server.getTickCount() % PREVIEW_INTERVAL != 0 || server.getPlayerList().getPlayerCount() == 0) {
             return;
         }
 
         boolean enabled = Spark108Core.isSelectionPreviewEnabled();
-        boolean forge = enabled && Loader.isModLoaded("worldedit");
+        if (!enabled && sentPreviews.isEmpty()) {
+            return;
+        }
+        boolean worldEdit = enabled && ModList.get().isLoaded("worldedit");
         BukkitWorldEditSelection plugin;
         try {
-            plugin = enabled && !forge ? BukkitWorldEditSelection.find() : null;
+            plugin = enabled && !worldEdit ? BukkitWorldEditSelection.find() : null;
         } catch (ReflectiveOperationException | LinkageError e) {
             return;
         }
-        for (Object onlinePlayer : server.getConfigurationManager().playerEntityList) {
-            EntityPlayerMP player = (EntityPlayerMP) onlinePlayer;
-            if (!previewClients.contains(player.playerNetServerHandler.netManager)) {
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (!player.connection.hasChannel(SelectionPreview.TYPE)) {
+                sentPreviews.remove(player.getUUID());
                 continue;
             }
             SelectionPreview current = null;
             if (enabled) {
                 try {
-                    current = preview(player, forge, plugin);
+                    current = preview(player, worldEdit, plugin);
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
                     // Preview polling must not spam logs for an incompatible or reloading plugin.
                 }
             }
             if (current == null) {
-                current = new SelectionPreview(player.worldObj.provider.dimensionId, forge || plugin != null);
+                current = new SelectionPreview(player.level().dimension().location(), worldEdit || plugin != null);
             }
             sendPreview(player, current);
         }
     }
 
-    private void sendPreview(EntityPlayerMP player, SelectionPreview preview) {
-        UUID id = player.getUniqueID();
+    private void sendPreview(ServerPlayer player, SelectionPreview preview) {
+        UUID id = player.getUUID();
         SelectionPreview previous = sentPreviews.get(id);
         if ((previous == null && preview.isEmpty()) || preview.matches(previous)) {
             return;
         }
-        network.sendTo(preview, player);
+        PacketDistributor.sendToPlayer(player, preview);
         if (preview.isEmpty()) {
             sentPreviews.remove(id);
         } else {
@@ -188,34 +176,25 @@ public final class SelectionManager {
     }
 
     @SubscribeEvent
-    public void onChannelRegistration(FMLNetworkEvent.CustomPacketRegistrationEvent<?> event) {
-        if (!event.side.isServer() || !event.registrations.contains(CHANNEL)) {
-            return;
-        }
-        if ("REGISTER".equals(event.operation)) {
-            previewClients.add(event.manager);
-        } else if ("UNREGISTER".equals(event.operation)) {
-            previewClients.remove(event.manager);
-        }
-    }
-
-    @SubscribeEvent
-    public void onDisconnect(FMLNetworkEvent.ServerDisconnectionFromClientEvent event) {
-        previewClients.remove(event.manager);
-    }
-
-    @SubscribeEvent
     public void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-        nativeSelections.remove(event.player.getUniqueID());
-        sentPreviews.remove(event.player.getUniqueID());
+        if (event.getEntity() instanceof ServerPlayer player) {
+            nativeSelections.remove(player.getUUID());
+            sentPreviews.remove(player.getUUID());
+        }
+    }
+
+    @SubscribeEvent
+    public void onServerStopped(ServerStoppedEvent event) {
+        nativeSelections.clear();
+        sentPreviews.clear();
     }
 
     private static final class Corners {
-        final int dimension;
-        ChunkCoordinates first;
-        ChunkCoordinates second;
+        final ResourceLocation dimension;
+        BlockPos first;
+        BlockPos second;
 
-        Corners(int dimension) {
+        Corners(ResourceLocation dimension) {
             this.dimension = dimension;
         }
 
